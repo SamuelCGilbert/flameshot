@@ -20,6 +20,7 @@ this fork works like normal Flameshot plus the fixes marked "any desktop".
 | Pinned screenshots open where you captured them and stay on top of other windows | KDE Plasma 6 |
 | Pins can be dragged anywhere, including partly off the edge of the screen to keep them out of the way | KDE Plasma 6 |
 | Faster capture, straight from KWin (about 45 ms instead of 300–400 ms through the screenshot portal) | KDE Plasma 6, other desktops keep using the portal |
+| With more than one monitor, capture opens on the monitor with the cursor instead of asking which monitor to use (setting "Capture active monitor", now on by default) | KDE Plasma 6; other Wayland desktops still ask |
 | New setting: close a pin with a double click | Any desktop |
 | The size label shown while you select an area sits outside the selection, so it doesn't cover what you're capturing | Any desktop |
 | Text such as upload links can be copied while Flameshot runs in the background (needs the `USE_WAYLAND_CLIPBOARD` build option) | Wayland desktops with the data-control protocol, such as KDE Plasma, Sway and Hyprland (less tested than the rest) |

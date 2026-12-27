@@ -265,6 +265,33 @@ QPixmap ScreenGrabber::kwinScreenshot()
 #endif
 }
 
+// The index in QGuiApplication::screens() of the screen KWin calls active: the
+// one the cursor last moved to, or the one of a window activated since then
+// (e.g. with Alt+Tab). Spectacle's "Current Screen" uses the same screen.
+// Returns -1 when KWin doesn't answer or no screen has that name.
+int ScreenGrabber::kwinActiveMonitor()
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    QDBusMessage call =
+      QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"),
+                                     QStringLiteral("/KWin"),
+                                     QStringLiteral("org.kde.KWin"),
+                                     QStringLiteral("activeOutputName"));
+    const QDBusReply<QString> reply =
+      QDBusConnection::sessionBus().call(call, QDBus::Block, 1000);
+    if (!reply.isValid()) {
+        return -1;
+    }
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    for (int i = 0; i < screens.size(); ++i) {
+        if (screens[i]->name() == reply.value()) {
+            return i;
+        }
+    }
+#endif
+    return -1;
+}
+
 QPixmap ScreenGrabber::unixScreenshot(bool& ok)
 {
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
@@ -334,19 +361,24 @@ QPixmap ScreenGrabber::selectMonitorAndCrop(const QPixmap& fullScreenshot,
     // Capture Active Monitor: auto-select monitor under cursor
     if (ConfigHandler().captureActiveMonitor()) {
         if (m_info.waylandDetected()) {
-            AbstractLogger::error()
-              << tr("Capture Active Monitor is not supported on Wayland due to "
-                    "Wayland security model.");
-            ok = false;
-            return QPixmap();
-        }
-
-        QGuiAppCurrentScreen screenFinder;
-        QScreen* cursorScreen = screenFinder.currentScreen();
-        int monitorIndex = screens.indexOf(cursorScreen);
-        if (monitorIndex >= 0) {
-            m_selectedMonitor = monitorIndex;
-            return cropToMonitor(fullScreenshot, monitorIndex);
+            // Wayland hides the cursor position from clients, but KWin tells
+            // which screen it is on. Elsewhere, show the monitor selection.
+            int monitorIndex = -1;
+            if (m_info.windowManager() == DesktopInfo::KDE) {
+                monitorIndex = kwinActiveMonitor();
+            }
+            if (monitorIndex >= 0) {
+                m_selectedMonitor = monitorIndex;
+                return cropToMonitor(fullScreenshot, monitorIndex);
+            }
+        } else {
+            QGuiAppCurrentScreen screenFinder;
+            QScreen* cursorScreen = screenFinder.currentScreen();
+            int monitorIndex = screens.indexOf(cursorScreen);
+            if (monitorIndex >= 0) {
+                m_selectedMonitor = monitorIndex;
+                return cropToMonitor(fullScreenshot, monitorIndex);
+            }
         }
         // Fall through to manual selection if screen lookup fails
     }

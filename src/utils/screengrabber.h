@@ -54,6 +54,7 @@ private:
     QPixmap x11LegacyScreenshot();
     QPixmap unixScreenshot(bool& ok);
     QPixmap kwinScreenshot();
+    int kwinActiveMonitor();
 
     DesktopInfo m_info;
     QPixmap Screenshot;

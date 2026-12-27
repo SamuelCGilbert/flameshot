@@ -955,12 +955,13 @@ void GeneralConf::setInsecurePixelate(bool checked)
 void GeneralConf::initCaptureActiveMonitor()
 {
     m_captureActiveMonitor = new QCheckBox(
-      tr("Capture active monitor in X11 and Windows (skip monitor selection)"),
+      tr("Capture active monitor (skip monitor selection)"),
       this);
     m_captureActiveMonitor->setToolTip(
       tr("Automatically capture the monitor where the cursor is located "
          "instead of showing the monitor selection dialog. "
-         "This feature is not supported on macOS and Wayland."));
+         "On Wayland this works on KDE Plasma only, and uses the "
+         "screen KWin calls active. It is not supported on macOS."));
     m_scrollAreaLayout->addWidget(m_captureActiveMonitor);
 
     connect(m_captureActiveMonitor,
