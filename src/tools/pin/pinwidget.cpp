@@ -35,6 +35,7 @@ constexpr int MARGIN = 7;
 constexpr int BLUR_RADIUS = 2 * MARGIN;
 constexpr qreal STEP = 0.03;
 constexpr qreal MIN_SIZE = 100.0;
+constexpr qreal MAX_SIZE = 8192.0;
 // The title tells the KWin script of a pin whether a drag is going on
 const QString PIN_TITLE = QStringLiteral("flameshot-pin");
 const QString PIN_DRAG_TITLE = QStringLiteral("flameshot-pin-drag %1 %2");
@@ -128,34 +129,53 @@ void PinWidget::closePin()
 bool PinWidget::scrollEvent(QWheelEvent* event)
 {
     const auto phase = event->phase();
-    if (phase == Qt::ScrollPhase::ScrollUpdate
-#if defined(Q_OS_UNIX) || defined(Q_OS_WINDOWS)
-        || phase == Qt::ScrollPhase::NoScrollPhase
-#endif
-    ) {
-        const auto angle = event->angleDelta();
-        if (angle.y() == 0) {
-            return true;
-        }
-        m_currentStepScaleFactor = angle.y() > 0
-                                     ? m_currentStepScaleFactor + STEP
-                                     : m_currentStepScaleFactor - STEP;
-        m_expanding = m_currentStepScaleFactor >= 1.0;
+    const int dy = event->angleDelta().y();
+    if (dy != 0 && phase != Qt::ScrollPhase::ScrollEnd) {
+        // One step per event: a wheel notch, or a bit of a touchpad scroll.
+        // The step is kept inside the size limits, so scrolling past the
+        // smallest or biggest size doesn't pile up steps that have to be
+        // scrolled back before the pin changes again.
+        const qreal step = m_currentStepScaleFactor + (dy > 0 ? STEP : -STEP);
+        m_currentStepScaleFactor =
+          boundedScale(m_scaleFactor * step) / m_scaleFactor;
     }
-#if defined(Q_OS_MACOS)
-    // ScrollEnd is currently supported only on Mac OSX
-    if (phase == Qt::ScrollPhase::ScrollEnd) {
-#else
-    else {
-#endif
-        m_scaleFactor *= m_currentStepScaleFactor;
+    // A mouse wheel has no phases (NoScrollPhase): apply every notch right
+    // away. A touchpad scroll is applied when it ends.
+    if (phase != Qt::ScrollPhase::ScrollUpdate &&
+        phase != Qt::ScrollPhase::ScrollMomentum) {
+        m_scaleFactor = boundedScale(m_scaleFactor * m_currentStepScaleFactor);
         m_currentStepScaleFactor = 1.0;
-        m_expanding = false;
     }
 
     m_sizeChanged = true;
     update();
     return true;
+}
+
+qreal PinWidget::boundedScale(qreal scale) const
+{
+    const qreal side = qMax(m_pixmap.width(), m_pixmap.height());
+    if (side <= 0) {
+        return 1.0;
+    }
+    // At least MIN_SIZE on the longer side (or the captured size, if that
+    // is smaller), at most MAX_SIZE.
+    const qreal minScale = qMin(1.0, MIN_SIZE / side);
+    const qreal maxScale = qMax(1.0, MAX_SIZE / side);
+    return qBound(minScale, scale, maxScale);
+}
+
+bool PinWidget::eventFilter(QObject* watched, QEvent* event)
+{
+    // Wheel events reach the pin's window first. Handle them there: Qt
+    // Widgets sends the updates of a touchpad scroll to the widget the scroll
+    // began on, and when the end of a scroll never arrives (the fingers were
+    // lifted over another window), it keeps sending mouse wheel notches there
+    // too, so the pin under the pointer never saw them.
+    if (event->type() == QEvent::Wheel && watched == windowHandle()) {
+        return scrollEvent(static_cast<QWheelEvent*>(event));
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void PinWidget::enterEvent(QEnterEvent*)
@@ -224,6 +244,10 @@ void PinWidget::mouseDoubleClickEvent(QMouseEvent* e)
 void PinWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    // The window is new after each hide (e.g. while saving the pin)
+    if (QWindow* window = windowHandle(); window != nullptr) {
+        window->installEventFilter(this);
+    }
     if (!m_initialPlacementDone) {
         m_initialPlacementDone = true;
         if (QGuiApplication::platformName() == QLatin1String("wayland")) {
@@ -399,10 +423,8 @@ void PinWidget::placeWithKWin()
     }
     m_kwinScriptName = pluginName;
     m_kwinScriptPath = path;
-    connect(qApp,
-            &QCoreApplication::aboutToQuit,
-            this,
-            &PinWidget::unloadKWinScript);
+    connect(
+      qApp, &QCoreApplication::aboutToQuit, this, &PinWidget::unloadKWinScript);
 
     // Don't call run on /Scripting/Script<id>. KWin numbers a script by the
     // number of scripts loaded, so once one was unloaded (e.g. the script of a
@@ -410,11 +432,11 @@ void PinWidget::placeWithKWin()
     // The call then reaches that script and this one never runs. Scripting
     // start runs every loaded script that isn't running yet; KWin calls it
     // itself whenever its configuration changes.
-    bus.call(QDBusMessage::createMethodCall(
-      QStringLiteral("org.kde.KWin"),
-      QStringLiteral("/Scripting"),
-      QStringLiteral("org.kde.kwin.Scripting"),
-      QStringLiteral("start")));
+    bus.call(
+      QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"),
+                                     QStringLiteral("/Scripting"),
+                                     QStringLiteral("org.kde.kwin.Scripting"),
+                                     QStringLiteral("start")));
 #endif
 }
 
@@ -521,21 +543,16 @@ bool PinWidget::event(QEvent* event)
 void PinWidget::paintEvent(QPaintEvent* event)
 {
     if (m_sizeChanged) {
-        const auto aspectRatio =
-          m_expanding ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio;
         const auto transformType = ConfigHandler().antialiasingPinZoom()
                                      ? Qt::SmoothTransformation
                                      : Qt::FastTransformation;
-        const qreal iw = m_pixmap.width();
-        const qreal ih = m_pixmap.height();
-        const qreal nw = qBound(MIN_SIZE,
-                                iw * m_currentStepScaleFactor * m_scaleFactor,
-                                static_cast<qreal>(maximumWidth()));
-        const qreal nh = qBound(MIN_SIZE,
-                                ih * m_currentStepScaleFactor * m_scaleFactor,
-                                static_cast<qreal>(maximumHeight()));
-
-        const QPixmap pix = m_pixmap.scaled(nw, nh, aspectRatio, transformType);
+        const qreal scale =
+          boundedScale(m_currentStepScaleFactor * m_scaleFactor);
+        const QPixmap pix =
+          m_pixmap.scaled(qMax(1, qRound(m_pixmap.width() * scale)),
+                          qMax(1, qRound(m_pixmap.height() * scale)),
+                          Qt::IgnoreAspectRatio,
+                          transformType);
 
         m_label->setPixmap(pix);
         adjustSize();
@@ -547,13 +564,13 @@ void PinWidget::pinchTriggered(QPinchGesture* gesture)
 {
     const QPinchGesture::ChangeFlags changeFlags = gesture->changeFlags();
     if (changeFlags & QPinchGesture::ScaleFactorChanged) {
-        m_currentStepScaleFactor = gesture->totalScaleFactor();
-        m_expanding = m_currentStepScaleFactor > gesture->lastScaleFactor();
+        m_currentStepScaleFactor =
+          boundedScale(m_scaleFactor * gesture->totalScaleFactor()) /
+          m_scaleFactor;
     }
     if (gesture->state() == Qt::GestureFinished) {
-        m_scaleFactor *= m_currentStepScaleFactor;
+        m_scaleFactor = boundedScale(m_scaleFactor * m_currentStepScaleFactor);
         m_currentStepScaleFactor = 1;
-        m_expanding = false;
     }
     m_sizeChanged = true;
     update();

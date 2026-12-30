@@ -34,11 +34,13 @@ protected:
     void leaveEvent(QEvent*) override;
 
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
 
 private:
     bool gestureEvent(QGestureEvent* event);
     bool scrollEvent(QWheelEvent* e);
+    qreal boundedScale(qreal scale) const;
     void pinchTriggered(QPinchGesture*);
     void closePin();
     void placeWithKWin();
@@ -56,7 +58,6 @@ private:
     QGraphicsDropShadowEffect* m_shadowEffect;
     QColor m_baseColor, m_hoverColor;
 
-    bool m_expanding{ false };
     qreal m_scaleFactor{ 1 };
     qreal m_opacity{ 1 };
     unsigned int m_rotateFactor{ 0 };
